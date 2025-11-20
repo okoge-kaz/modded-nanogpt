@@ -1527,7 +1527,33 @@ t0 = time.perf_counter()
 train_steps = args.num_iterations
 ws_short, ws_long = get_ws(0)
 
-for step in range(train_steps + 1):
+profile_steps = 14
+
+
+def trace_handler(prof: torch.profiler.profile):
+    path_prefix = f"/groups/gch51639/fujii/profile/torchprofile/modded-nanogpt-gpu-rank-0{rank}"
+    prof.export_chrome_trace(f"{path_prefix}-chrome-trace.json.gz")
+
+
+prof_ctx = torch.profiler.profile(
+    activities=[
+        # profile activity on the CPU and GPU
+        torch.profiler.ProfilerActivity.CPU,
+        torch.profiler.ProfilerActivity.CUDA,
+    ],
+    # Setup the profiler schedule
+    schedule=torch.profiler.schedule(wait=5, warmup=5, active=profile_steps - 10),
+    # Save the trace files in this directory when it is ready
+    on_trace_ready=trace_handler,
+    # Records the file and line number for the operation. Disabling this mainly to make the files smaller
+    with_stack=True,
+    # Capture CUDA kernel shapes
+    record_shapes=True,
+)
+
+prof_ctx.__enter__()
+
+for step in range(profile_steps + 1):
     last_step = step == train_steps
     ws_short, new_ws_long = get_ws(step)
     if new_ws_long != ws_long:
@@ -1590,6 +1616,9 @@ for step in range(train_steps + 1):
         f"step:{step + 1}/{train_steps} train_time:{approx_training_time_ms:.0f}ms step_avg:{approx_training_time_ms / (step + 1):.2f}ms",
         console=True,
     )
+    prof_ctx.step()
+
+prof_ctx.__exit__(None, None, None)
 
 print0(
     f"peak memory allocated: {torch.cuda.max_memory_allocated() // 1024 // 1024} MiB "
